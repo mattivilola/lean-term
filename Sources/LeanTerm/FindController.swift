@@ -23,7 +23,9 @@ final class FindController {
     private unowned let terminal: LeanTerminalView
     /// Created with the first visible match and reused.
     private var highlightView: FindHighlightView?
-    private var phosphor = NSColor.systemGreen
+    private var highlightColors = (match: NSColor.systemGreen, current: NSColor.systemOrange)
+    /// Isolated smoke sessions keep their queries off the system Find pasteboard.
+    var sharesFindQuery = true
     private(set) var isOpen = false
 
     /// Matches in the row numbers of the searched snapshot; `origin` is the absolute row of its first row, so
@@ -57,9 +59,9 @@ final class FindController {
     }
 
     func applyTheme(_ theme: TerminalTheme) {
-        phosphor = theme.phosphor
+        highlightColors = (theme.phosphor, theme.amber)
         bar.applyTheme(theme)
-        highlightView?.applyColor(theme.phosphor)
+        highlightView?.applyColors(match: highlightColors.match, current: highlightColors.current)
     }
 
     /// The persisted toggles changed (from another pane, or Settings reset).
@@ -73,26 +75,28 @@ final class FindController {
 
     func handle(_ command: LeanTerminalView.FindCommand) {
         switch command {
-        case .show, .useSelection: open(prefillSelection: true)
+        case .show: open()
+        case .useSelection: open(prefillSelection: true)
         case .hide: close()
         case .next, .previous:
-            guard isOpen else { return open(prefillSelection: false) }
+            guard isOpen else { return open() }
             step(forward: command == .next)
         }
     }
 
-    private func open(prefillSelection: Bool) {
+    private func open(prefillSelection: Bool = false) {
         let wasOpen = isOpen
         isOpen = true
         bar.isHidden = false
         if !wasOpen { onVisibilityChanged?() }
-        if prefillSelection, let selected = terminal.getSelection(), !selected.isEmpty, !selected.contains(where: \.isNewline), selected.count <= 200 {
+        if prefillSelection, let selected = terminal.getSelection(), !selected.isEmpty,
+           !selected.contains(where: \.isNewline), selected.count <= 200 {
             bar.query = selected
-        } else if bar.query.isEmpty, let pasted = NSPasteboard(name: .find).string(forType: .string), !pasted.contains(where: \.isNewline) {
-            bar.query = pasted
+            search(.opened)
+        } else if !wasOpen {
+            search(.opened)
         }
         bar.focusField()
-        search(.opened)
     }
 
     private func close() {
@@ -105,12 +109,13 @@ final class FindController {
         searching = false
         matches = []; current = nil; truncated = false; invalid = false
         highlightView?.clear()
+        terminal.window?.makeFirstResponder(terminal)
         bar.isHidden = true
         onVisibilityChanged?()
-        terminal.window?.makeFirstResponder(terminal)
     }
 
     private func queryChanged() {
+        guard isOpen else { return }
         debounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
@@ -169,7 +174,11 @@ final class FindController {
             updateHighlights()
             return
         }
-        if reason != .refresh { NSPasteboard(name: .find).clearContents(); NSPasteboard(name: .find).setString(query, forType: .string) }
+        if reason != .refresh, sharesFindQuery {
+            let pasteboard = NSPasteboard(name: .find)
+            pasteboard.clearContents()
+            pasteboard.setString(query, forType: .string)
+        }
         let matchCase = bar.matchesCase, regex = bar.usesRegex
         guard let geometry = terminal.bufferGeometry() else { return }
         let anchor = (reason == .typed ? current.map { matches[$0].shifted(byRows: origin) } : nil)
@@ -260,9 +269,10 @@ final class FindController {
             let middle = (low + high) / 2
             if matches[middle].endRow + shift < top { low = middle + 1 } else { high = middle }
         }
-        let height = terminal.frame.height
-        var others: [CGRect] = []
-        var currentRects: [CGRect] = []
+        let height = terminal.bounds.height
+        let rowWidth = CGFloat(geometry.cols) * metrics.width
+        var highlights = FindHighlightView.Highlights()
+        var matchedRows = [Bool?](repeating: nil, count: geometry.rows)
         var index = low
         while index < matches.count, matches[index].row + shift < bottom {
             let match = matches[index].shifted(byRows: shift)
@@ -272,9 +282,20 @@ final class FindController {
                 guard start < end else { continue }
                 let rect = CGRect(x: CGFloat(start) * metrics.width, y: height - CGFloat(row - top + 1) * metrics.height,
                                   width: CGFloat(end - start) * metrics.width, height: metrics.height)
-                if index == current { currentRects.append(rect) } else { others.append(rect) }
+                if index == current {
+                    highlights.currentMatches.append(rect)
+                    matchedRows[row - top] = true
+                } else {
+                    highlights.matches.append(rect)
+                    if matchedRows[row - top] == nil { matchedRows[row - top] = false }
+                }
             }
             index += 1
+        }
+        for (row, isCurrent) in matchedRows.enumerated() {
+            guard let isCurrent else { continue }
+            let rect = CGRect(x: 0, y: height - CGFloat(row + 1) * metrics.height, width: rowWidth, height: metrics.height)
+            if isCurrent { highlights.currentRows.append(rect) } else { highlights.rows.append(rect) }
         }
         let overlay: FindHighlightView
         if let highlightView {
@@ -282,10 +303,10 @@ final class FindController {
         } else {
             overlay = FindHighlightView()
             overlay.frame = terminal.bounds
-            overlay.applyColor(phosphor)
+            overlay.applyColors(match: highlightColors.match, current: highlightColors.current)
             terminal.addSubview(overlay)
             highlightView = overlay
         }
-        overlay.show(others: others, current: currentRects)
+        overlay.show(highlights)
     }
 }

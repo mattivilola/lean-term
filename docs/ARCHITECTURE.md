@@ -134,9 +134,10 @@ the terminal moves down instead of being covered (`FindBarView`; Esc or Done clo
 terminal). `LeanTerminalView` overrides SwiftTerm's `performFindPanelAction` / `performTextFinderAction`, so every
 existing menu item, shortcut and toolbar action (Find, Find Next ⌘G, Find Previous ⇧⌘G, use selection) reaches the
 pane's `FindController`; SwiftTerm's own bar and `findNext` stay untouched (the smoke check still uses
-`findNext`). The field editor forwards the same actions, so ⌘G works while the field has focus. "Aa" (match case)
+`findNext`). The editable field editor forwards the same actions, so ⌘G works while the field has focus. ⌘F
+focuses the field and selects its existing text. "Aa" (match case)
 and ".*" (regular expression) persist as `findMatchCase` / `findUseRegex`; a change in one pane updates all panes
-through `Preferences`. Each pane keeps its own query while its bar is open.
+through `Preferences`. Each pane keeps its own query when its bar closes.
 
 `TerminalSearch` (Core, pure) searches an array of row strings, literally or with `NSRegularExpression`, and returns
 matches as row, start column, end row and end column (wide characters count two columns, via the same helpers as
@@ -154,8 +155,9 @@ buffer is searched while it is showing. New PTY output re-runs the search coales
 four times a second and never more often than ten times the last search took; hidden panes do not search.
 
 Presentation: `FindHighlightView` is a hit-test-transparent, never-drawing layer view above the terminal (like
-`PathHighlightView`). Visible matches (found with a binary search over the sorted list) get theme-phosphor rounded
-rectangles at 22 %; the current match gets 45 % and a 1 px phosphor border. They are recomputed on scroll, layout and
+`PathHighlightView`). Visible matches (found with a binary search over the sorted list) get a translucent phosphor
+tint across the row and stronger rounded rectangles over the matching cells. The current row and match use amber,
+with a border around the matching cells. Highlights are recomputed on scroll, layout and
 new results. Choosing the current match selects it (`selectBufferCells(from:to:)`, so ⌘C copies it) and centres it
 when it is not on screen. `selectBufferCells` is the one SwiftTerm API that was missing, added to the existing
 "prompts" patch in `script/prepare_dependency.py` (selecting an exact cell range of the buffer needs the internal

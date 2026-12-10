@@ -37,8 +37,6 @@ private final class FindSearchFieldCell: NSSearchFieldCell {
 /// toggles, a match count, previous/next and Done. It only reports what the user did; `FindController` searches.
 @MainActor
 final class FindBarView: NSView, NSSearchFieldDelegate {
-    static let height: CGFloat = 30
-
     var onQueryChanged: (() -> Void)?
     var onOptionsChanged: (() -> Void)?
     var onCommand: ((LeanTerminalView.FindCommand) -> Void)?
@@ -50,11 +48,13 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
     private let previous = NSButton()
     private let next = NSButton()
     private let done = NSButton(title: "Done", target: nil, action: nil)
-    private let separator = CALayer()
 
     var query: String {
-        get { field.stringValue }
-        set { field.stringValue = newValue }
+        get { field.currentEditor()?.string ?? field.stringValue }
+        set {
+            field.stringValue = newValue
+            field.currentEditor()?.string = newValue
+        }
     }
     var matchesCase: Bool { matchCase.state == .on }
     var usesRegex: Bool { regex.state == .on }
@@ -71,30 +71,37 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
     }
 
     func applyTheme(_ theme: TerminalTheme) {
-        layer?.backgroundColor = (theme.background.blended(withFraction: 0.07, of: theme.foreground) ?? theme.background).cgColor
-        separator.backgroundColor = theme.foreground.withAlphaComponent(0.14).cgColor
+        layer?.backgroundColor = (theme.background.blended(withFraction: 0.13, of: theme.phosphor) ?? theme.background).cgColor
+        layer?.borderColor = theme.phosphor.withAlphaComponent(0.45).cgColor
     }
 
     /// Puts the caret in the field with the whole query selected, ready to type over.
     func focusField() {
-        window?.makeFirstResponder(field)
         field.selectText(nil)
+        if let editor = field.currentEditor() {
+            editor.selectedRange = NSRange(location: 0, length: (editor.string as NSString).length)
+        }
     }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         isHidden = true
-        layer?.addSublayer(separator)
+        layer?.cornerRadius = 9
+        layer?.borderWidth = 1
         translatesAutoresizingMaskIntoConstraints = false
 
         field.cell = FindSearchFieldCell(textCell: "")
         (field.cell as? FindSearchFieldCell)?.onFind = { [weak self] in self?.onCommand?($0) }
+        // The replacement search cell must opt in to AppKit's editable field editor.
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
         field.cell?.isScrollable = true
         field.cell?.usesSingleLineMode = true
         field.placeholderString = "Find"
-        field.controlSize = .small
-        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
         field.delegate = self
         field.sendsSearchStringImmediately = true
         field.setAccessibilityLabel("Find in terminal")
@@ -114,6 +121,7 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         count.alignment = .right
         count.lineBreakMode = .byTruncatingHead
+        count.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         count.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         for (button, symbol, tip, action) in [(previous, "chevron.up", "Previous match", #selector(previousTapped)),
                                               (next, "chevron.down", "Next match", #selector(nextTapped))] {
@@ -134,24 +142,19 @@ final class FindBarView: NSView, NSSearchFieldDelegate {
         stack.alignment = .centerY
         stack.spacing = 6
         stack.distribution = .fill
+        stack.setVisibilityPriority(.detachOnlyIfNecessary, for: count)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Self.height),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            heightAnchor.constraint(equalToConstant: 40),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            field.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
-            count.widthAnchor.constraint(equalToConstant: 84)
+            field.widthAnchor.constraint(greaterThanOrEqualToConstant: 55)
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic views only") }
-
-    override func layout() {
-        super.layout()
-        separator.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
-    }
 
     @objc private func optionChanged() { onOptionsChanged?() }
     @objc private func previousTapped() { onCommand?(.previous) }

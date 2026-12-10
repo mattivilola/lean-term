@@ -86,6 +86,9 @@ final class SmokeCheck {
                 } else if requestedPolicy == "path-clicks" {
                     try await runPathClicks()
                     finish(passed: true)
+                } else if requestedPolicy == "terminal-find" {
+                    try await runTerminalFind()
+                    finish(passed: true)
                 } else if hasPolicyArgument {
                     guard let requestedPolicy, let policy = ExitPolicy(rawValue: requestedPolicy) else {
                         throw Failure(message: "Invalid --smoke-policy value: \(requestedPolicy ?? "missing")")
@@ -478,6 +481,75 @@ final class SmokeCheck {
         try click(row: 4, name: "My Folder", modifiers: [.command, .shift])
         try expect(capture.opened.count == 3 && capture.opened.last?.0.url.resolvingSymlinksInPath().path == linkTarget.resolvingSymlinksInPath().path
                    && capture.opened.last?.1 == true, "The explicit file link wins over the printed folder and preserves Shift")
+    }
+
+    private func runTerminalFind() async throws {
+        guard let app, let session = app.newTerminal(smoke: true), let window = session.window else {
+            throw Failure(message: "No native Find test session")
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        try await wait("Find test window to become key") { NSApp.keyWindow === window }
+
+        func key(_ characters: String, code: UInt16 = 0, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+            else { throw Failure(message: "Could not create Find test key event") }
+            return event
+        }
+
+        let find = try key("f", code: 3, modifiers: .command)
+        let escape = try key("\u{1B}", code: 53)
+        let right = try key("\u{F703}", code: 124, modifiers: [.numericPad, .function])
+        try expect(NSApp.mainMenu?.performKeyEquivalent(with: find) == true, "Cmd-F invokes Find from the terminal")
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, editor.isEditable else {
+            throw Failure(message: "Cmd-F did not focus an editable Find field")
+        }
+        try expect(editor.string.isEmpty && editor.selectedRange() == NSRange(location: 0, length: 0),
+                   "An unused Find field opens empty with the caret at the start")
+
+        session.terminal.feed(text: "abc aba aba\r\naba tail\r\n")
+        window.sendEvent(try key("a", code: 0))
+        window.sendEvent(try key("b", code: 11))
+        window.sendEvent(try key("a", code: 0))
+        try expect(editor.string == "aba", "Typing reaches the Find field")
+        try await wait("visible Find highlights") {
+            session.terminal.subviews.contains { $0 is FindHighlightView && !$0.isHidden }
+        }
+        guard let overlay = session.terminal.subviews.compactMap({ $0 as? FindHighlightView }).first,
+              let metrics = session.terminal.cellMetrics() else { throw Failure(message: "Find highlight geometry unavailable") }
+        let initial = overlay.shown
+        try expect(initial.rows.count == 1 && initial.currentRows.count == 1
+                   && (initial.rows + initial.currentRows).allSatisfy { $0.width == CGFloat(metrics.cols) * metrics.width },
+                   "Each matching row gets one full-width tint, even with multiple matches")
+        try expect(initial.matches.count == 2 && initial.currentMatches.count == 1
+                   && (initial.matches + initial.currentMatches).allSatisfy { $0.width == 3 * metrics.width },
+                   "Each occurrence highlights its exact cells and the active match is distinct")
+        let next = try key("g", code: 5, modifiers: .command)
+        try expect(NSApp.mainMenu?.performKeyEquivalent(with: next) == true && window.firstResponder === editor,
+                   "Cmd-G navigates matches and keeps Find focused")
+        try expect(overlay.shown.currentMatches != initial.currentMatches, "The active highlight follows Find Next")
+
+        window.sendEvent(escape)
+        try expect(window.firstResponder === session.terminal && overlay.isHidden, "Escape closes Find and restores terminal focus")
+        try expect(NSApp.mainMenu?.performKeyEquivalent(with: find) == true && window.firstResponder === editor,
+                   "Cmd-F reopens the existing Find query")
+        try expect(editor.selectedRange() == NSRange(location: 0, length: 3), "Cmd-F selects the whole previous query")
+        window.sendEvent(right)
+        window.sendEvent(try key("x", code: 7))
+        try expect(editor.string == "abax", "Right Arrow moves to the end of the query for editing")
+        try expect(NSApp.mainMenu?.performKeyEquivalent(with: find) == true, "Cmd-F works while Find already has focus")
+        try expect(editor.string == "abax" && editor.selectedRange() == NSRange(location: 0, length: 4),
+                   "Repeated Cmd-F selects the live query, even with a match selected in the terminal")
+        window.sendEvent(try key("z", code: 6))
+        try expect(editor.string == "z", "Typing after Cmd-F replaces the entire previous query")
+        window.sendEvent(escape)
+        try expect(window.firstResponder === session.terminal, "Escape closes Find with a query present")
+        try expect(!session.terminal.subviews.contains { $0 is FindHighlightView && !$0.isHidden },
+                   "Closing Find clears its match highlights")
+        session.beginShutdown()
+        try await wait("Find test session to close") { app.sessions[session.id] == nil }
     }
 
     private func pressClearShortcut(in session: TerminalWindow) throws {

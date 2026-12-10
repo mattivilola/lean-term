@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — Terminal Find
+
+- ⌘F focuses Find and selects the previous query so you can type over it or press Right Arrow to edit it. Escape closes Find and returns focus to the terminal.
+- Find is easier to spot at the top of the pane. Matching rows get a translucent tint, individual matches stand out within the row, and amber marks the active match.
+
 ## 0.8.1 — Clickable directory listings
 
 - ⌘-click files and folders in plain `ls -al` and eza listings. Folders change the terminal directory, files use your configured opener, and explicit file links take priority.

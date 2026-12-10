@@ -1,16 +1,21 @@
 import AppKit
 import QuartzCore
 
-/// Rounded phosphor rectangles over the visible find matches, the current one stronger with a 1 px border.
-/// A child of the terminal view that never draws and ignores the mouse; layers are pooled and only touched
-/// when the set of rectangles changes.
+/// Tints matching rows and marks the exact cells above them without intercepting terminal input.
 @MainActor
 final class FindHighlightView: NSView {
-    private static let maximumLayers = 2_000
-    private var others: [CALayer] = []
-    private var currents: [CALayer] = []
-    private var phosphor = NSColor.systemGreen
-    private var shown: (others: [CGRect], current: [CGRect]) = ([], [])
+    struct Highlights: Equatable {
+        var rows: [CGRect] = []
+        var currentRows: [CGRect] = []
+        var matches: [CGRect] = []
+        var currentMatches: [CGRect] = []
+    }
+
+    private let rows = CAShapeLayer()
+    private let currentRows = CAShapeLayer()
+    private let matches = CAShapeLayer()
+    private let currentMatches = CAShapeLayer()
+    private(set) var shown = Highlights()
 
     override var isOpaque: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -19,64 +24,60 @@ final class FindHighlightView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
+        layer?.masksToBounds = true
         autoresizingMask = [.width, .height]
         isHidden = true
         setAccessibilityElement(false)
+        for highlight in [rows, currentRows, matches, currentMatches] { layer?.addSublayer(highlight) }
+        currentMatches.lineWidth = 1
     }
 
     required init?(coder: NSCoder) { fatalError("Programmatic views only") }
 
-    func applyColor(_ phosphor: NSColor) {
-        self.phosphor = phosphor
-        withoutActions {
-            for layer in others { style(layer, current: false) }
-            for layer in currents { style(layer, current: true) }
-        }
-    }
-
-    private func style(_ layer: CALayer, current: Bool) {
-        layer.cornerRadius = 3
-        layer.backgroundColor = phosphor.withAlphaComponent(current ? 0.45 : 0.22).cgColor
-        layer.borderWidth = current ? 1 : 0
-        layer.borderColor = current ? phosphor.cgColor : nil
-    }
-
-    /// Shows the rectangles (view coordinates) of the matches, and those of the current match (one per row it
-    /// covers) stronger on top. Does nothing when they are unchanged.
-    func show(others rects: [CGRect], current: [CGRect]) {
-        guard rects != shown.others || current != shown.current else { return }
-        shown = (rects, current)
-        isHidden = rects.isEmpty && current.isEmpty
-        withoutActions {
-            place(rects.prefix(Self.maximumLayers), in: &others, current: false)
-            place(current[...], in: &currents, current: true)
-        }
-    }
-
-    private func place(_ rects: ArraySlice<CGRect>, in pool: inout [CALayer], current: Bool) {
-        while pool.count < rects.count {
-            let layer = CALayer()
-            style(layer, current: current)
-            // The current match stays above the others.
-            if current { self.layer?.addSublayer(layer) } else { self.layer?.insertSublayer(layer, at: 0) }
-            pool.append(layer)
-        }
-        for (index, layer) in pool.enumerated() {
-            if index < rects.count {
-                layer.frame = rects[rects.startIndex + index]
-                layer.isHidden = false
-            } else {
-                layer.isHidden = true
-            }
-        }
-    }
-
-    func clear() { show(others: [], current: []) }
-
-    private func withoutActions(_ body: () -> Void) {
+    override func layout() {
+        super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        body()
+        for highlight in [rows, currentRows, matches, currentMatches] { highlight.frame = bounds }
         CATransaction.commit()
+    }
+
+    func applyColors(match: NSColor, current: NSColor) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rows.fillColor = match.withAlphaComponent(0.10).cgColor
+        currentRows.fillColor = current.withAlphaComponent(0.14).cgColor
+        matches.fillColor = match.withAlphaComponent(0.30).cgColor
+        currentMatches.fillColor = current.withAlphaComponent(0.18).cgColor
+        currentMatches.strokeColor = current.withAlphaComponent(0.95).cgColor
+        CATransaction.commit()
+    }
+
+    func show(_ highlights: Highlights) {
+        guard highlights != shown else { return }
+        shown = highlights
+        isHidden = highlights.rows.isEmpty && highlights.currentRows.isEmpty
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rows.path = path(for: highlights.rows)
+        currentRows.path = path(for: highlights.currentRows)
+        matches.path = path(for: highlights.matches, inset: 0.5)
+        currentMatches.path = path(for: highlights.currentMatches, inset: 0.5)
+        CATransaction.commit()
+    }
+
+    func clear() { show(Highlights()) }
+
+    private func path(for rects: [CGRect], inset: CGFloat = 0) -> CGPath? {
+        guard !rects.isEmpty else { return nil }
+        let path = CGMutablePath()
+        if inset == 0 {
+            path.addRects(rects)
+        } else {
+            for rect in rects {
+                path.addRoundedRect(in: rect.insetBy(dx: inset, dy: inset), cornerWidth: 3, cornerHeight: 3)
+            }
+        }
+        return path
     }
 }

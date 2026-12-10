@@ -261,8 +261,8 @@ final class TerminalPane: NSObject, LocalProcessTerminalViewDelegate {
             statusMargin.trailingAnchor.constraint(equalTo: terminal.leadingAnchor),
             terminalTopClosed,
             find.bar.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
-            find.bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            find.bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            find.bar.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
+            find.bar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             terminal.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 14),
             terminal.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -14),
             terminal.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -280,6 +280,7 @@ final class TerminalPane: NSObject, LocalProcessTerminalViewDelegate {
     func start(smoke: Bool = false) {
         guard !didStart, state == .starting else { return }
         didStart = true
+        find.sharesFindQuery = !smoke
         if smoke {
             terminal.startProcess(executable: "/bin/zsh", args: ["-f"], environment: launch.environment, currentDirectory: currentDirectory)
         } else {
